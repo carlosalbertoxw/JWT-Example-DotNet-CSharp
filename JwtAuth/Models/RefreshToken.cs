@@ -16,6 +16,9 @@ namespace JwtAuth.Models
         /// <summary>Fecha de revocación; null si sigue vigente.</summary>
         public DateTime? RevokedAtUtc { get; set; }
 
+        /// <summary>Motivo de la revocación; null si sigue vigente.</summary>
+        public RevocationReason? RevocationReason { get; set; }
+
         public bool IsRevoked => RevokedAtUtc is not null;
 
         public bool IsExpired(DateTime nowUtc) => nowUtc >= ExpiresAtUtc;

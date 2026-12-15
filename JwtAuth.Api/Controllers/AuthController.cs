@@ -38,22 +38,27 @@ namespace JwtAuth.Api.Controllers
             // Dos contadores de fallos:
             //  - por cuenta: frena la fuerza bruta contra un usuario aunque el atacante rote de IP;
             //  - por IP: frena el "password spraying" (una contraseña contra muchas cuentas).
+            // Cada intento se reserva antes de verificar la contraseña (ver
+            // RateLimiter): si falla, las reservas quedan como fallos.
             string accountKey = "login:user:" + request.Username.ToLowerInvariant();
             string ipKey = "login:ip:" + ClientIp();
-            if (TooMany(_limits.Account, accountKey) is { } blockedAccount) return blockedAccount;
-            if (TooMany(_limits.Ip, ipKey) is { } blockedIp) return blockedIp;
+            if (!_limits.Account.TryAcquire(accountKey, out DateTimeOffset accountAttempt))
+                return TooMany(_limits.Account, accountKey);
+            if (!_limits.Ip.TryAcquire(ipKey, out DateTimeOffset ipAttempt))
+            {
+                _limits.Account.Release(accountKey, accountAttempt);
+                return TooMany(_limits.Ip, ipKey);
+            }
 
             AuthResult result = _authService.Login(request.Username, request.Password);
             if (!result.Succeeded)
-            {
-                _limits.Account.RecordFailure(accountKey);
-                _limits.Ip.RecordFailure(ipKey);
                 return Unauthorized(new ErrorResponse(result.Error!));
-            }
 
-            // Solo se limpia el contador de la cuenta: si se limpiara el de la IP,
-            // un atacante con una cuenta propia podría reiniciarlo a voluntad.
+            // Login correcto: se borra el contador de la cuenta, pero de la IP solo
+            // se devuelve este intento. Si se borrara todo el de la IP, un atacante
+            // con una cuenta propia podría reiniciarlo a voluntad.
             _limits.Account.Clear(accountKey);
+            _limits.Ip.Release(ipKey, ipAttempt);
             return Ok(ToResponse(result));
         }
 
@@ -65,18 +70,18 @@ namespace JwtAuth.Api.Controllers
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
         public IActionResult Refresh([FromBody] RefreshRequest request)
         {
-            // Límite por IP para impedir adivinar refresh tokens. No se limpia tras
-            // un éxito: si no, un atacante con un token propio podría reiniciarlo.
+            // Límite por IP para impedir adivinar refresh tokens. Un canje correcto
+            // solo devuelve su propio intento: si borrara el contador, un atacante
+            // con un token propio podría intercalar canjes válidos para reiniciarlo.
             string ipKey = "refresh:ip:" + ClientIp();
-            if (TooMany(_limits.Ip, ipKey) is { } blocked) return blocked;
+            if (!_limits.Ip.TryAcquire(ipKey, out DateTimeOffset attempt))
+                return TooMany(_limits.Ip, ipKey);
 
             AuthResult result = _authService.Refresh(request.RefreshToken);
             if (!result.Succeeded)
-            {
-                _limits.Ip.RecordFailure(ipKey);
                 return Unauthorized(new ErrorResponse(result.Error!));
-            }
 
+            _limits.Ip.Release(ipKey, attempt);
             return Ok(ToResponse(result));
         }
 
@@ -116,12 +121,9 @@ namespace JwtAuth.Api.Controllers
 
         private string ClientIp() => HttpContext.Connection.RemoteIpAddress?.ToString() ?? "desconocida";
 
-        /// <summary>Respuesta 429 con Retry-After si la clave agotó sus intentos; null si no.</summary>
-        private ObjectResult? TooMany(RateLimiter limiter, string key)
+        /// <summary>Respuesta 429 con Retry-After para una clave que agotó sus intentos.</summary>
+        private ObjectResult TooMany(RateLimiter limiter, string key)
         {
-            if (!limiter.TooManyAttempts(key))
-                return null;
-
             Response.Headers.RetryAfter = limiter.RetryAfterSeconds(key).ToString();
             return StatusCode(StatusCodes.Status429TooManyRequests,
                 new ErrorResponse("Demasiados intentos; espera antes de reintentar"));

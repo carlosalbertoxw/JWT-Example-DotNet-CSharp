@@ -5,9 +5,16 @@ namespace JwtAuth.Stores
     /// </summary>
     public interface IAttemptStore
     {
-        void Add(string key, DateTimeOffset at);
+        /// <summary>
+        /// Registra el intento solo si la clave tiene menos de <paramref name="max"/>
+        /// desde <paramref name="since"/>. Debe ser atómico: contar y registrar en una
+        /// sola operación, para que dos peticiones simultáneas no vean el mismo
+        /// conteo y pasen las dos. Devuelve true si el intento quedó registrado.
+        /// </summary>
+        bool TryAdd(string key, DateTimeOffset since, int max, DateTimeOffset at);
 
-        int CountSince(string key, DateTimeOffset since);
+        /// <summary>Quita un intento registrado (uno reservado que terminó bien).</summary>
+        void RemoveOne(string key, DateTimeOffset at);
 
         DateTimeOffset? OldestSince(string key, DateTimeOffset since);
 

@@ -140,9 +140,12 @@ if (generatedDevKey)
 // middleware posterior (HTTPS redirect, rate limiting) los lea.
 app.UseForwardedHeaders();
 
-// Cabeceras de seguridad para todas las respuestas.
+// Cabeceras de seguridad para todas las respuestas. Cache-Control: las de login
+// y refresh llevan tokens y ni el navegador ni un proxy deben guardarlas
+// (RFC 6749, sección 5.1); como toda la API es dinámica, se aplica a todas.
 app.Use(async (context, next) =>
 {
+    context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers.XContentTypeOptions = "nosniff";
     context.Response.Headers.XFrameOptions = "DENY";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";

@@ -1,5 +1,6 @@
 using System.Net;
 using JwtAuth.Client.Auth;
+using JwtAuth.Client.Models;
 using JwtAuth.Client.Tests.Helpers;
 
 namespace JwtAuth.Client.Tests
@@ -25,9 +26,9 @@ namespace JwtAuth.Client.Tests
                 FakeHttpMessageHandler.Json(HttpStatusCode.OK, LoginJson));
             var (client, store) = Build(handler);
 
-            bool ok = await client.LoginAsync("admin", "Admin123!");
+            LoginResult result = await client.LoginAsync("admin", "Admin123!");
 
-            Assert.That(ok, Is.True);
+            Assert.That(result, Is.EqualTo(LoginResult.Success));
             Assert.That(store.AccessToken, Is.EqualTo("a1"));
             Assert.That(store.RefreshToken, Is.EqualTo("r1"));
         }
@@ -39,10 +40,54 @@ namespace JwtAuth.Client.Tests
                 FakeHttpMessageHandler.Empty(HttpStatusCode.Unauthorized));
             var (client, store) = Build(handler);
 
-            bool ok = await client.LoginAsync("admin", "mala");
+            LoginResult result = await client.LoginAsync("admin", "mala");
 
-            Assert.That(ok, Is.False);
+            Assert.That(result, Is.EqualTo(LoginResult.InvalidCredentials));
             Assert.That(store.AccessToken, Is.Null);
+        }
+
+        [Test]
+        public async Task LoginAsync_DeberiaDistinguirElLimiteDeIntentos()
+        {
+            var handler = new FakeHttpMessageHandler(req =>
+                FakeHttpMessageHandler.Empty(HttpStatusCode.TooManyRequests));
+            var (client, store) = Build(handler);
+
+            LoginResult result = await client.LoginAsync("admin", "mala");
+
+            Assert.That(result, Is.EqualTo(LoginResult.TooManyAttempts));
+            Assert.That(store.AccessToken, Is.Null);
+        }
+
+        [Test]
+        public async Task TryRefreshAsync_DeberiaBorrarLaSesion_SiLaApiRechazaElRefreshToken()
+        {
+            var handler = new FakeHttpMessageHandler(req =>
+                FakeHttpMessageHandler.Empty(HttpStatusCode.Unauthorized));
+            var (client, store) = Build(handler);
+            store.AccessToken = "a1";
+            store.RefreshToken = "r1";
+
+            bool refreshed = await client.TryRefreshAsync();
+
+            Assert.That(refreshed, Is.False);
+            Assert.That(store.AccessToken, Is.Null);
+            Assert.That(store.RefreshToken, Is.Null);
+        }
+
+        [Test]
+        public async Task TryRefreshAsync_DeberiaConservarLaSesion_AnteUnFalloPasajero()
+        {
+            var handler = new FakeHttpMessageHandler(req =>
+                FakeHttpMessageHandler.Empty(HttpStatusCode.ServiceUnavailable));
+            var (client, store) = Build(handler);
+            store.AccessToken = "a1";
+            store.RefreshToken = "r1";
+
+            bool refreshed = await client.TryRefreshAsync();
+
+            Assert.That(refreshed, Is.False);
+            Assert.That(store.RefreshToken, Is.EqualTo("r1"), "un 503 no significa que la sesión murió");
         }
 
         [Test]

@@ -57,6 +57,32 @@ namespace JwtAuth.Api.Tests
         }
 
         [Test]
+        public async Task LasRespuestasConTokens_NoSeGuardanEnCache()
+        {
+            HttpResponseMessage response = await Send(HttpMethod.Post, "/api/auth/login",
+                new { username = "admin", password = "Admin123!" });
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+        }
+
+        [Test]
+        public async Task UnaRafagaDeLoginsSimultaneos_NoSuperaElLimitePorCuenta()
+        {
+            // Fábrica propia: la ráfaga agota intentos que compartirían las demás pruebas.
+            using var factory = new WebApplicationFactory<Program>();
+            using HttpClient client = factory.CreateClient();
+
+            HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
+                client.PostAsync("/api/auth/login", JsonContent.Create(new { username = "rafaga", password = "mala" }))));
+
+            int verified = responses.Count(r => r.StatusCode == HttpStatusCode.Unauthorized);
+            int blocked = responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests);
+            Assert.That(verified + blocked, Is.EqualTo(10));
+            Assert.That(verified, Is.EqualTo(5), "con límite 5 por cuenta no se pueden verificar más contraseñas");
+        }
+
+        [Test]
         public async Task Me_DevuelveLosClaimsDelToken()
         {
             JsonElement me = await GetJson("/api/auth/me", await AccessToken("admin", "Admin123!"));
@@ -84,6 +110,16 @@ namespace JwtAuth.Api.Tests
                 new { name = "", price = -1 }, adminToken);
             Assert.That(invalid.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
             Assert.That((await Json(invalid)).TryGetProperty("error", out _), Is.True);
+
+            // Mismo rango que las demás APIs del contrato: de 0 a 1 000 000 000.
+            var tooExpensive = new HttpRequestMessage(HttpMethod.Post, "/api/products")
+            {
+                Content = new StringContent("{\"name\":\"Enorme\",\"price\":1e999}",
+                    System.Text.Encoding.UTF8, "application/json")
+            };
+            tooExpensive.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+            HttpResponseMessage rejected = await _client.SendAsync(tooExpensive);
+            Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         }
 
         [Test]
@@ -97,6 +133,20 @@ namespace JwtAuth.Api.Tests
 
             Assert.That(logout.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(refresh.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        }
+
+        [Test]
+        public async Task ReusarUnTokenCerradoConLogout_NoCierraLasDemasSesiones()
+        {
+            string phone = (await Login("user", "User123!")).GetProperty("refresh_token").GetString()!;
+            string laptop = (await Login("user", "User123!")).GetProperty("refresh_token").GetString()!;
+
+            await Send(HttpMethod.Post, "/api/auth/logout", new { refresh_token = phone });
+            HttpResponseMessage reuse = await Send(HttpMethod.Post, "/api/auth/refresh", new { refresh_token = phone });
+            HttpResponseMessage other = await Send(HttpMethod.Post, "/api/auth/refresh", new { refresh_token = laptop });
+
+            Assert.That(reuse.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.OK), "la otra sesión debe seguir activa");
         }
 
         [Test]

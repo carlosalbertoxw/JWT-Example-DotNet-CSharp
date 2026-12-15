@@ -31,13 +31,12 @@ namespace JwtAuth.Client.Auth
             if (JwtParser.IsExpired(accessToken))
             {
                 // El access token expiró: se intenta renovar con el refresh token.
-                if (await _apiClient.TryRefreshAsync())
-                    accessToken = await _tokenStore.GetAccessTokenAsync();
-                else
-                {
-                    await _tokenStore.ClearAsync();
+                // Si la API rechaza el refresh token, TryRefreshAsync ya borró la
+                // sesión; si solo falló un momento, los tokens se conservan y la
+                // próxima evaluación vuelve a intentarlo.
+                if (!await _apiClient.TryRefreshAsync())
                     return Anonymous;
-                }
+                accessToken = await _tokenStore.GetAccessTokenAsync();
             }
 
             return string.IsNullOrEmpty(accessToken)

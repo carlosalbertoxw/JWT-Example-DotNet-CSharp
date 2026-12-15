@@ -115,9 +115,26 @@ namespace JwtAuth.Tests
 
             _authService.Logout(phone);
 
-            Assert.That(_authService.Refresh(laptop).Succeeded, Is.True,
-                "la otra sesión debe seguir activa tras el logout");
             Assert.That(_refreshStore.Find(phone)!.IsRevoked, Is.True);
+            // Reusar el token cerrado con logout falla, pero no se trata como robo:
+            // no es un token rotado, así que la otra sesión sigue activa.
+            Assert.That(_authService.Refresh(phone).Succeeded, Is.False);
+            Assert.That(_authService.Refresh(laptop).Succeeded, Is.True,
+                "la otra sesión debe seguir activa tras el logout y el reuso del token cerrado");
+        }
+
+        [Test]
+        public void UnTokenRotado_NoSeLimpiaPasandoloPorElLogout()
+        {
+            string first = _authService.Login("user", "User123!").Tokens!.RefreshToken;
+            string second = _authService.Refresh(first).Tokens!.RefreshToken;
+
+            // El logout de un token ya rotado no cambia su motivo de revocación...
+            _authService.Logout(first);
+
+            // ...así que reusarlo sigue revocando toda la familia.
+            Assert.That(_authService.Refresh(first).Succeeded, Is.False);
+            Assert.That(_authService.Refresh(second).Succeeded, Is.False);
         }
 
         [Test]

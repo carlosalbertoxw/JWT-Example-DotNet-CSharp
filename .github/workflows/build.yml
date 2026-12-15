@@ -49,7 +49,7 @@ jobs:
         run: docker compose up --build --detach --wait --wait-timeout 300
 
       # Recorre el flujo completo del contrato JWT (login, roles, rotación,
-      # detección de reuso, logout) contra la API en marcha.
+      # detección de reuso, logout, caché y límite de intentos) contra la API en marcha.
       - name: Prueba de humo del contrato (API en el puerto 5274)
         run: bash scripts/smoke.sh http://localhost:5274
 

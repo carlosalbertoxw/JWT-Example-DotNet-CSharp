@@ -14,6 +14,21 @@ namespace JwtAuth.Client.Models
         };
     }
 
+    /// <summary>Resultado de un intento de login, para mostrar el mensaje adecuado.</summary>
+    public enum LoginResult
+    {
+        Success,
+
+        /// <summary>La API respondió 401 o 400: usuario o contraseña inválidos.</summary>
+        InvalidCredentials,
+
+        /// <summary>La API respondió 429: se agotaron los intentos de esa cuenta o IP.</summary>
+        TooManyAttempts,
+
+        /// <summary>Cualquier otra respuesta inesperada de la API.</summary>
+        Failed
+    }
+
     /// <summary>Credenciales enviadas al endpoint de login de la API.</summary>
     public record LoginRequest(string Username, string Password);
 

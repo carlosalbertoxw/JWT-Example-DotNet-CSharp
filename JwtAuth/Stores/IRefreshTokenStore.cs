@@ -20,10 +20,18 @@ namespace JwtAuth.Stores
         /// </summary>
         bool TryConsume(string token, DateTime nowUtc);
 
-        /// <summary>Marca el token como revocado. Devuelve false si no existe.</summary>
+        /// <summary>
+        /// Logout: revoca el token si seguía activo, con motivo
+        /// <see cref="RevocationReason.Logout"/>. Si ya estaba revocado conserva el
+        /// motivo original: un token rotado (quizá robado) no se "limpia" pasándolo
+        /// por el logout. Devuelve false si no existe.
+        /// </summary>
         bool Revoke(string token, DateTime nowUtc);
 
-        /// <summary>Revoca todos los refresh tokens activos de un usuario.</summary>
+        /// <summary>
+        /// Revoca todos los refresh tokens activos de un usuario, con motivo
+        /// <see cref="RevocationReason.ReuseDetected"/>.
+        /// </summary>
         void RevokeAllForUser(Guid userId, DateTime nowUtc);
 
         /// <summary>
