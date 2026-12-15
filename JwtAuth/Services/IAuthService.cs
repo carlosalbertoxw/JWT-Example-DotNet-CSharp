@@ -19,7 +19,8 @@ namespace JwtAuth.Services
 
         /// <summary>
         /// Revoca el refresh token indicado: cierra solo esa sesión (las de otros
-        /// dispositivos siguen activas). Si no existe, no hace nada.
+        /// dispositivos siguen activas, aunque alguien vuelva a presentar este
+        /// token: solo recibe un error). Si no existe, no hace nada.
         /// </summary>
         /// <remarks>
         /// El access token ya emitido NO se invalida aquí: por la naturaleza

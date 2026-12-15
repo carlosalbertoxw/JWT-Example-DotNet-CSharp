@@ -1,0 +1,38 @@
+name: Grafo de dependencias
+
+# GitHub arma el grafo de dependencias con las referencias directas de los
+# .csproj, así que Dependabot no alerta por los paquetes transitivos (los que
+# traen otras bibliotecas). Este workflow restaura la solución y envía el grafo
+# completo a la API de dependency submission: desde entonces, Dependabot alerta
+# también por los transitivos.
+#
+# Corre al fusionar en master (salvo las fusiones del auto-merge de Dependabot,
+# que no disparan workflows) y una vez por semana para cubrir esos casos.
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write # lo exige la API de dependency submission
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # Component Detection lee los project.assets.json que genera el restore.
+      - name: Restaurar
+        run: dotnet restore JwtExample.slnx
+
+      - name: Enviar el grafo completo de NuGet
+        uses: advanced-security/component-detection-dependency-submission-action@v0.2.1
+        with:
+          detectorsCategories: NuGet

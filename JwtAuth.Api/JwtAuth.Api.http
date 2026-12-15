@@ -33,7 +33,8 @@ Content-Type: application/json
   "price": 199.99
 }
 
-### Refresh -> rota el par de tokens
+### Refresh -> rota el par de tokens (el refresh token del login queda revocado)
+# @name refresh
 POST {{HostAddress}}/api/auth/refresh
 Content-Type: application/json
 
@@ -41,12 +42,12 @@ Content-Type: application/json
   "refresh_token": "{{login.response.body.refresh_token}}"
 }
 
-### Logout -> revoca el refresh token (no requiere access token)
+### Logout -> revoca el refresh token vigente, el que devolvió el refresh (no requiere access token)
 POST {{HostAddress}}/api/auth/logout
 Content-Type: application/json
 
 {
-  "refresh_token": "{{login.response.body.refresh_token}}"
+  "refresh_token": "{{refresh.response.body.refresh_token}}"
 }
 
 ### Health check

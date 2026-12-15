@@ -76,5 +76,20 @@ namespace JwtAuth.Client.Tests
             Assert.That(state.User.Identity?.IsAuthenticated, Is.False);
             Assert.That(store.AccessToken, Is.Null, "el token inválido debió limpiarse");
         }
+
+        [Test]
+        public async Task GetAuthenticationStateAsync_DeberiaConservarLosTokens_SiLaApiNoResponde()
+        {
+            var handler = new FakeHttpMessageHandler(req =>
+                FakeHttpMessageHandler.Empty(HttpStatusCode.ServiceUnavailable));
+            var (provider, store) = Build(handler);
+            store.AccessToken = TestJwt.Expired("viejo");
+            store.RefreshToken = "r1";
+
+            AuthenticationState state = await provider.GetAuthenticationStateAsync();
+
+            Assert.That(state.User.Identity?.IsAuthenticated, Is.False);
+            Assert.That(store.RefreshToken, Is.EqualTo("r1"), "un fallo pasajero no cierra la sesión");
+        }
     }
 }

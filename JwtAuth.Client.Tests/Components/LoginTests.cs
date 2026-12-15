@@ -95,5 +95,18 @@ namespace JwtAuth.Client.Tests.Components
             var nav = ctx.Services.GetRequiredService<NavigationManager>();
             Assert.That(nav.Uri, Does.Not.EndWith("products"));
         }
+
+        [Test]
+        public void Login_ConElLimiteAgotado_DeberiaAvisarDeLosIntentos()
+        {
+            using var ctx = CreateContext(HttpStatusCode.TooManyRequests);
+            var cut = ctx.Render<Login>();
+
+            Submit(cut, "mala");
+
+            cut.WaitForAssertion(
+                () => Assert.That(cut.Markup, Does.Contain("Demasiados intentos")),
+                TimeSpan.FromSeconds(2));
+        }
     }
 }

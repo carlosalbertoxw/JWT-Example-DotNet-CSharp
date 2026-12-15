@@ -47,6 +47,7 @@ namespace JwtAuth.Data.Stores
                     return false;
 
                 found.RevokedAtUtc = nowUtc;
+                found.RevocationReason = RevocationReason.Rotated;
                 return true;
             }
         }
@@ -59,7 +60,7 @@ namespace JwtAuth.Data.Stores
 
             lock (found)
             {
-                found.RevokedAtUtc ??= nowUtc;
+                Close(found, nowUtc, RevocationReason.Logout);
             }
             return true;
         }
@@ -70,7 +71,7 @@ namespace JwtAuth.Data.Stores
             {
                 lock (token)
                 {
-                    token.RevokedAtUtc ??= nowUtc;
+                    Close(token, nowUtc, RevocationReason.ReuseDetected);
                 }
             }
         }
@@ -88,6 +89,15 @@ namespace JwtAuth.Data.Stores
             }
 
             return removed;
+        }
+
+        /// <summary>Revoca el token solo si seguía activo: conserva el motivo original.</summary>
+        private static void Close(RefreshToken token, DateTime nowUtc, RevocationReason reason)
+        {
+            if (token.IsRevoked)
+                return;
+            token.RevokedAtUtc = nowUtc;
+            token.RevocationReason = reason;
         }
 
         private static string Hash(string token) =>

@@ -54,10 +54,10 @@ los **contratos** (interfaces) de los almacenes. No conoce cómo se persisten lo
 |---|---|
 | `Configuration/JwtSettings.cs` | Parámetros de configuración: issuer, audience, clave de firma, tiempos de vida. |
 | `Models/AppUser.cs` | Usuario de la aplicación (id, username, hash de contraseña y rol único `Admin`/`User`). |
-| `Models/RefreshToken.cs` | Refresh token persistido: dueño, expiración y fecha de revocación (`IsRevoked`, `IsExpired`). |
+| `Models/RefreshToken.cs` + `RevocationReason.cs` | Refresh token persistido: dueño, expiración, fecha y motivo de revocación (rotación, logout o reuso detectado). |
 | `Models/TokenPair.cs` | Par emitido en login/refresh: access token, refresh token y segundos de vida del access token. |
 | `Security/IPasswordHasher.cs` + `Pbkdf2PasswordHasher.cs` | Hashing de contraseñas con PBKDF2-SHA256 (600 000 iteraciones, salt aleatorio, comparación en tiempo constante) y hash señuelo contra la enumeración de usuarios por tiempo. |
-| `Security/RateLimiter.cs` + `Stores/IAttemptStore.cs` | Límite de intentos fallidos con ventana deslizante (por cuenta y por IP). |
+| `Security/RateLimiter.cs` + `Stores/IAttemptStore.cs` | Límite de intentos fallidos con ventana deslizante (por cuenta y por IP); cada intento se reserva de forma atómica antes de verificar la contraseña. |
 | `Tokens/ITokenService.cs` + `TokenService.cs` | Emisión de access tokens (HMAC-SHA256, con `JsonWebTokenHandler`) y de refresh tokens. `CreateValidationParameters(...)` da los parámetros con que el middleware JwtBearer de la API valida cada token. |
 | `Stores/IUserStore.cs` | **Contrato** del repositorio de usuarios (la implementación vive en `JwtAuth.Data`). |
 | `Stores/IRefreshTokenStore.cs` | **Contrato** del almacén de refresh tokens: canje atómico (`TryConsume`), revocación y purga. |
@@ -101,15 +101,17 @@ cambiar este proyecto, sin tocar `JwtAuth` ni `JwtAuth.Api`.
 
 ### `JwtAuth.Tests` — pruebas unitarias (NUnit)
 
-Pruebas del hasher de contraseñas, el `TokenService`, el `RateLimiter`, el
-`InMemoryRefreshTokenStore` (de `JwtAuth.Data`) y el `AuthService` (login, rotación,
-reuso, refresh concurrente y logout por sesión).
+Pruebas del hasher de contraseñas, el `TokenService`, el `RateLimiter` (incluida una
+ráfaga simultánea que no puede superar el límite), el `InMemoryRefreshTokenStore` (de
+`JwtAuth.Data`) y el `AuthService` (login, rotación, reuso, refresh concurrente, logout
+por sesión y reuso de un token cerrado con logout).
 
 ### `JwtAuth.Api.Tests` — pruebas de integración
 
 Levantan la API en memoria con `WebApplicationFactory` y la ejercitan por HTTP:
-formato del contrato, 401/403/400 con `{"error": ...}`, logout sin access token,
-límite de intentos (429) y `/health`.
+formato del contrato, 401/403/400 con `{"error": ...}`, precio máximo, `Cache-Control:
+no-store`, logout sin access token (y sin afectar a otras sesiones), límite de intentos
+(429, también ante una ráfaga simultánea) y `/health`.
 
 ### `JwtAuth.Client` — cliente HTTP de la API (class library)
 
@@ -174,6 +176,10 @@ Detalles relevantes:
   un volumen) para que reiniciar el contenedor no cierre todas las sesiones.
 - El **logout** envía solo el refresh token (sin access token): así funciona aunque el
   access token ya haya expirado.
+- Si la API **rechaza el refresh token** (400 o 401), la sesión se borra y la página
+  lleva al login; si la API solo falló un momento (sin respuesta, `429` o `5xx`), los
+  tokens se conservan para reintentar. El login distingue las credenciales inválidas del
+  límite de intentos agotado (`429`).
 - Al ser **Blazor Server**, las llamadas a la API salen desde el servidor (no desde el
   navegador), por lo que **no requiere configuración CORS** en la API.
 
@@ -186,12 +192,12 @@ por uno en memoria; las llamadas HTTP se simulan con un `FakeHttpMessageHandler`
 | Área | Qué cubre |
 |---|---|
 | `JwtParserTests` | Extracción de claims (username, rol) y detección de expiración. |
-| `AuthApiClientTests` | Login (éxito y fallo) y logout sin access token que limpia el store. |
+| `AuthApiClientTests` | Login (éxito, credenciales inválidas y límite de intentos), refresh rechazado (borra la sesión) o pasajero (la conserva) y logout sin access token que limpia el store. |
 | `ProductsApiClientTests` | Catálogo público (sin token), bearer en endpoints protegidos, **401 → refresh → reintento** y código HTTP al crear. |
-| `JwtAuthenticationStateProviderTests` | Anónimo sin token, principal con nombre/rol, refresco al expirar, limpieza si el refresh falla. |
+| `JwtAuthenticationStateProviderTests` | Anónimo sin token, principal con nombre/rol, refresco al expirar, limpieza si la API rechaza el refresh y tokens conservados si no responde. |
 | `Components/NavMenuTests` | Enlaces según estado de sesión (login vs. usuario + logout) y catálogo público. |
 | `Components/ProductsTests` | Redirección al login si anónimo; sección "crear" solo con rol `Admin`. |
-| `Components/LoginTests` | Envío del formulario: navegación en éxito, mensaje de error en fallo y `returnUrl` externos rechazados. |
+| `Components/LoginTests` | Envío del formulario: navegación en éxito, mensajes de credenciales inválidas y de límite de intentos, y `returnUrl` externos rechazados. |
 
 ```bash
 dotnet test JwtAuth.Client.Tests/JwtAuth.Client.Tests.csproj
@@ -218,10 +224,19 @@ dotnet run --project JwtAuth.Api/JwtAuth.Api.csproj
 ```
 
 En CI (GitHub Actions) se verifica además el formato, se compila con advertencias como
-errores, se buscan paquetes con vulnerabilidades conocidas y, tras levantar el stack de
-Docker, se ejecuta una prueba de humo del contrato ([`scripts/smoke.sh`](scripts/smoke.sh)).
+errores, se buscan paquetes con vulnerabilidades conocidas, corre CodeQL y, tras levantar
+el stack de Docker, se ejecuta una prueba de humo del contrato
+([`scripts/smoke.sh`](scripts/smoke.sh)), la misma en las tres APIs del contrato común.
+El workflow [`dependency-graph.yml`](.github/workflows/dependency-graph.yml) envía a GitHub
+el grafo completo de paquetes NuGet, incluidos los transitivos, para que Dependabot también
+alerte por ellos.
+
 Las versiones de los paquetes NuGet se declaran una sola vez en
-[`Directory.Packages.props`](Directory.Packages.props) (gestión central de paquetes).
+[`Directory.Packages.props`](Directory.Packages.props) (gestión central de paquetes), que
+además fija dos paquetes transitivos en versiones sin vulnerabilidades conocidas. Dependabot
+propone cada semana las actualizaciones; las de parche y menores se fusionan solas cuando
+pasan los checks que exige `master` (build y pruebas, Docker con la prueba de humo y
+CodeQL), y un workflow diario borra sus ramas ya fusionadas.
 
 Por defecto la API queda escuchando en `http://localhost:5274` y
 `https://localhost:7036` (ver `JwtAuth.Api/Properties/launchSettings.json`).
@@ -306,7 +321,7 @@ Cada aplicación tiene su propio `Dockerfile` multi-etapa (compila con la imagen
 | `GET`  | `/api/auth/me`      | Bearer  | Devuelve los claims del usuario autenticado. |
 | `GET`  | `/api/products/public` | Pública | Catálogo visible para cualquiera, **sin precio**. |
 | `GET`  | `/api/products`     | Bearer  | Listado completo **con precio**. |
-| `POST` | `/api/products`     | Rol `Admin` | Crea un producto (lo agrega al catálogo en memoria). |
+| `POST` | `/api/products`     | Rol `Admin` | Crea un producto (precio de 0 a 1 000 000 000; se agrega al catálogo en memoria). |
 | `GET`  | `/health`           | Pública | Liveness (lo usa el healthcheck de Docker). |
 
 ---
@@ -361,6 +376,8 @@ Devuelve un **par nuevo** (access + refresh). Se reemplazan ambos en el cliente.
 Revoca el refresh token para que no pueda volver a usarse. No requiere access token: el
 refresh token es la credencial, así el cliente puede cerrar sesión aunque el access token
 ya haya expirado (sin tener que renovarlo, lo que rotaría el refresh token justo al salir).
+Si alguien vuelve a presentar ese token en `/refresh`, solo recibe un `401`: las sesiones
+de otros dispositivos siguen activas.
 
 ```http
 POST /api/auth/logout
@@ -390,8 +407,16 @@ El sistema usa **dos tokens** con propósitos distintos:
 
 Cada vez que se usa un refresh token, **queda revocado y se emite uno nuevo**. El canje
 es **atómico**: si dos peticiones llegan a la vez con el mismo token, solo una obtiene un
-par nuevo. Si alguien presenta un token ya usado (señal de robo), se revocan **todas** las
-sesiones del usuario. Esta lógica está en `AuthService.Refresh(...)`.
+par nuevo. Si alguien presenta un token ya rotado (señal de robo), se revocan **todas** las
+sesiones del usuario; un token cerrado con logout solo se rechaza. Cada token revocado
+guarda el motivo (`RevocationReason`). Esta lógica está en `AuthService.Refresh(...)`.
+
+### Límite de intentos
+
+Login y refresh limitan los fallos por cuenta y por IP (`429` con `Retry-After`). Cada
+intento se reserva **antes** de verificar la contraseña y se devuelve si sale bien, así
+que ni una ráfaga de peticiones simultáneas supera el límite. Todas las respuestas de la
+API llevan `Cache-Control: no-store`, porque las de login y refresh contienen tokens.
 
 ### Lógica recomendada en el cliente
 
@@ -400,7 +425,8 @@ sesiones del usuario. Esta lógica está en `AuthService.Refresh(...)`.
 2. Si una respuesta es 401:
    a. Llamar a POST /api/auth/refresh con el refresh token.
    b. Si responde 200 → guardar el nuevo par y reintentar la request original.
-   c. Si responde 401 → el refresh también caducó: redirigir al login.
+   c. Si responde 400 o 401 → el refresh token ya no sirve: borrar la sesión e ir al login.
+   d. Si no responde, o responde 429 o 5xx → conservar la sesión y reintentar más tarde.
 ```
 
 ---
@@ -441,10 +467,10 @@ Este proyecto es **educativo**. Antes de llevarlo a un entorno real, hay que ten
   *secret manager*, con una clave robusta de ≥32 bytes (sin ella la API no arranca fuera
   de `Development`).
 - **Persistencia:** los almacenes de `JwtAuth.Data` (`InMemoryUserStore`,
-  `InMemoryRefreshTokenStore`, `InMemoryProductStore`) guardan los datos en memoria, por
+  `InMemoryRefreshTokenStore`, `InMemoryAttemptStore`, `InMemoryProductStore`) guardan los datos en memoria, por
   lo que **se pierden al reiniciar** y no se comparten entre instancias. En producción se
   reemplazarían por una base de datos (p. ej. Entity Framework Core) implementando las
-  mismas interfaces `IUserStore` / `IRefreshTokenStore` / `IProductStore`. Al estar
+  mismas interfaces `IUserStore` / `IRefreshTokenStore` / `IAttemptStore` / `IProductStore`. Al estar
   aislados en su propia capa, **solo cambia `JwtAuth.Data` y su `AddJwtAuthData()`**; el
   resto de la solución no se entera.
 - **Transporte del refresh token:** para clientes web suele entregarse en una cookie

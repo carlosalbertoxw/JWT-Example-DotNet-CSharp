@@ -65,8 +65,11 @@ namespace JwtAuth.Services
                 // Detección de reutilización: el token existe pero ya fue usado,
                 // señal clásica de robo + replay. Se revoca toda la familia de
                 // refresh tokens del usuario para expulsar también al atacante.
+                // Un token cerrado con logout lo cerró su dueño a propósito:
+                // volver a presentarlo es un cliente desactualizado o un robo ya
+                // inútil, y no justifica cerrar las demás sesiones.
                 RefreshToken? stored = _refreshTokenStore.Find(refreshToken);
-                if (stored is { IsRevoked: true })
+                if (stored is { IsRevoked: true } && stored.RevocationReason != RevocationReason.Logout)
                     _refreshTokenStore.RevokeAllForUser(stored.UserId, now);
 
                 return AuthResult.Failure(InvalidRefresh);

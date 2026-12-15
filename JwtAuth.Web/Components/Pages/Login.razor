@@ -55,10 +55,15 @@
 
         try
         {
-            bool ok = await AuthApi.LoginAsync(_model.Username, _model.Password);
-            if (!ok)
+            LoginResult result = await AuthApi.LoginAsync(_model.Username, _model.Password);
+            if (result != LoginResult.Success)
             {
-                _error = "Usuario o contraseña inválidos.";
+                _error = result switch
+                {
+                    LoginResult.InvalidCredentials => "Usuario o contraseña inválidos.",
+                    LoginResult.TooManyAttempts => "Demasiados intentos. Espera unos minutos antes de volver a intentarlo.",
+                    _ => "La API respondió con un error inesperado. Inténtalo de nuevo."
+                };
                 return;
             }
 
